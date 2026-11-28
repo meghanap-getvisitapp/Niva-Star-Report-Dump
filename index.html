@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MIS Lead Filter</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #fff; --text: #1d2330; --muted: #6b7385;
+    --border: #d9dde5; --accent: #2457d6; --accent-hover: #1b44ab; --row-alt: #f8f9fb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171d; --card: #1d222b; --text: #e8ebf1; --muted: #98a1b3;
+      --border: #333a47; --accent: #5b8cff; --accent-hover: #7aa1ff; --row-alt: #20262f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 16px 60px; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 20px; color: var(--muted); font-size: 14px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 18px; margin-bottom: 16px; }
+  .card h2 { font-size: 15px; margin: 0 0 12px; }
+  .drop { display: block; border: 2px dashed var(--border); border-radius: 10px; padding: 28px 16px;
+    text-align: center; cursor: pointer; color: var(--muted); transition: .15s; }
+  .drop.over, .drop:hover { border-color: var(--accent); color: var(--accent); }
+  .drop input { display: none; }
+  .file-name { margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+
+  .ms { position: relative; min-width: 300px; }
+  .ms-btn { width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text); border-radius: 8px; font-size: 14px; cursor: pointer;
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .ms-btn:disabled { opacity: .5; cursor: not-allowed; }
+  .ms-list { display: none; position: absolute; z-index: 10; top: calc(100% + 4px); left: 0; right: 0;
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 6px;
+    box-shadow: 0 6px 20px rgba(0,0,0,.15); }
+  .ms.open .ms-list { display: block; }
+  .ms-list label { display: flex; gap: 8px; align-items: center; padding: 8px; border-radius: 6px;
+    cursor: pointer; font-size: 14px; }
+  .ms-list label:hover { background: var(--row-alt); }
+
+  button.primary { background: var(--accent); color: #fff; border: 0; padding: 10px 18px;
+    border-radius: 8px; font-size: 14px; cursor: pointer; }
+  button.primary:hover { background: var(--accent-hover); }
+  button.primary:disabled { opacity: .5; cursor: not-allowed; }
+  .opt { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .status { font-size: 13px; color: var(--muted); }
+  .error { color: #d23b3b; font-size: 13px; margin-top: 8px; }
+
+  .table-wrap { overflow: auto; max-height: 480px; border: 1px solid var(--border); border-radius: 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  td { padding: 7px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  tr:nth-child(even) td { background: var(--row-alt); }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>MIS Lead Filter</h1>
+  <p class="sub">Upload your MIS file, pick the lead types, and copy the result. Everything runs in your browser; nothing is uploaded anywhere.</p>
+
+  <div class="card">
+    <h2>1. Upload file (.csv recommended, .xlsx also works)</h2>
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept=".csv,.xlsx,.xls,.xlsm">
+      <div><strong>Click to choose</strong> or drag &amp; drop your file here</div>
+      <div class="file-name" id="fileName">No file selected</div>
+    </label>
+    <div class="error" id="error"></div>
+  </div>
+
+  <div class="card">
+    <h2>2. Select lead type(s)</h2>
+    <div class="row">
+      <div class="ms" id="ms">
+        <button type="button" class="ms-btn" id="msBtn" disabled>
+          <span id="msLabel">Select options</span><span>▾</span>
+        </button>
+        <div class="ms-list" id="msList">
+          <label><input type="checkbox" value="NIVA BUPA Retail"> NIVA BUPA Retail</label>
+          <label><input type="checkbox" value="Add On Leads"> Add On Leads</label>
+          <label><input type="checkbox" value="Call to Book"> Call to Book</label>
+        </div>
+      </div>
+      <button class="primary" id="copyBtn" disabled>Copy result</button>
+      <label class="opt" title="Use if dates/numbers still get converted when pasted into Google Sheets">
+        <input type="checkbox" id="apos"> Prefix ' to force text on paste
+      </label>
+    </div>
+    <div class="status" id="status" style="margin-top:10px"></div>
+  </div>
+
+  <div class="card">
+    <h2>3. Result <span class="status" id="count"></span></h2>
+    <div class="table-wrap"><table id="out"><tbody></tbody></table></div>
+    <div class="hint">Columns: A, B, R, AJ, AX, CI (no headers). Values are kept exactly as in the file (text). The preview shows the first 500 rows for speed; <b>Copy result</b> always copies all matching rows.</div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const PREVIEW_LIMIT = 500;
+  const OUTPUT_COLS = ['A', 'B', 'R', 'AJ', 'AX', 'CI'];
+  const colIndex = l => l.split('').reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
+  const IDX = OUTPUT_COLS.map(colIndex);               // [0,1,17,35,49,86]
+  const WANT = new Map(IDX.map((c, k) => [c, k]));     // sheet col -> output position
+
+  const $ = id => document.getElementById(id);
+  const fileInput = $('file'), drop = $('drop'), ms = $('ms'), msBtn = $('msBtn'),
+        copyBtn = $('copyBtn'), tbody = $('out').querySelector('tbody');
+  const checkboxes = [...document.querySelectorAll('#msList input')];
+
+  let data = [];      // [{k: normalisedColA, r: [6 text values]}]
+  let result = [];    // filtered rows (arrays of 6 strings)
+
+  const norm = s => String(s == null ? '' : s).trim().toLowerCase().replace(/\s+/g, ' ');
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  /* ---------- fast CSV parser: keeps only wanted columns, values stay as raw text ---------- */
+  function parseCSV(text) {
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+    const n = text.length, out = [];
+    let i = 0, col = 0, row = new Array(IDX.length), first = true;
+
+    while (i < n) {
+      let val;
+      if (text.charCodeAt(i) === 34) {                 // quoted field
+        let j = i + 1, s = '';
+        for (;;) {
+          const q = text.indexOf('"', j);
+          if (q === -1) { s += text.slice(j); j = n; break; }
+          if (text.charCodeAt(q + 1) === 34) { s += text.slice(j, q + 1); j = q + 2; }
+          else { s += text.slice(j, q); j = q + 1; break; }
+        }
+        val = s; i = j;
+      } else {                                         // unquoted field
+        let c = text.indexOf(',', i), l = text.indexOf('\n', i);
+        if (c === -1) c = n; if (l === -1) l = n;
+        const e = Math.min(c, l);
+        val = text.slice(i, e);
+        if (val.charCodeAt(val.length - 1) === 13) val = val.slice(0, -1);
+        i = e;
+      }
+      if (WANT.has(col)) row[WANT.get(col)] = val;
+
+      const ch = text.charCodeAt(i);
+      if (ch === 44) { col++; i++; }                   // comma -> next column
+      else {                                           // end of line / file
+        if (ch === 13) i++;
+        if (text.charCodeAt(i) === 10) i++;
+        if (first) first = false;                      // skip header row
+        else out.push({ k: norm(row[0]), r: row });
+        row = new Array(IDX.length).fill('');
+        col = 0;
+        if (i >= n) break;
+      }
+    }
+    return out;
+  }
+
+  /* ---------- Excel reader: reads only the 6 needed columns, uses displayed text ---------- */
+  function parseWorkbook(buf) {
+    const wb = XLSX.read(buf, { type: 'array' });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const range = XLSX.utils.decode_range(ws['!ref']);
+    const out = [];
+    for (let R = range.s.r + 1; R <= range.e.r; R++) {   // +1 skips header
+      const row = IDX.map(c => {
+        const cell = ws[XLSX.utils.encode_cell({ r: R, c })];
+        if (!cell) return '';
+        return cell.w != null ? String(cell.w) : String(cell.v == null ? '' : cell.v);
+      });
+      out.push({ k: norm(row[0]), r: row });
+    }
+    return out;
+  }
+
+  /* ---------- file handling ---------- */
+  async function handleFile(file) {
+    if (!file) return;
+    $('error').textContent = '';
+    $('fileName').textContent = file.name + ' (' + (file.size / 1048576).toFixed(1) + ' MB)';
+    $('status').textContent = 'Reading file…';
+    msBtn.disabled = true; copyBtn.disabled = true;
+    await new Promise(r => setTimeout(r, 30));           // let the UI paint the message
+    try {
+      const t0 = performance.now();
+      if (/\.csv$/i.test(file.name)) data = parseCSV(await file.text());
+      else data = parseWorkbook(await file.arrayBuffer());
+      $('status').textContent = data.length.toLocaleString() + ' rows loaded in ' +
+        ((performance.now() - t0) / 1000).toFixed(1) + 's';
+      msBtn.disabled = false;
+      render();
+    } catch (err) {
+      $('status').textContent = '';
+      $('error').textContent = 'Could not read this file: ' + err.message;
+    }
+  }
+  fileInput.addEventListener('change', e => handleFile(e.target.files[0]));
+  ['dragover', 'dragenter'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', e => handleFile(e.dataTransfer.files[0]));
+
+  /* ---------- dropdown ---------- */
+  msBtn.addEventListener('click', () => ms.classList.toggle('open'));
+  document.addEventListener('click', e => { if (!ms.contains(e.target)) ms.classList.remove('open'); });
+  checkboxes.forEach(b => b.addEventListener('change', render));
+
+  /* ---------- filter + preview (capped, so clicks stay instant) ---------- */
+  function render() {
+    const picked = checkboxes.filter(b => b.checked);
+    const selected = new Set(picked.map(b => norm(b.value)));
+    $('msLabel').textContent = picked.length ? picked.map(b => b.value).join(', ') : 'Select options';
+
+    result = [];
+    if (selected.size) for (const d of data) if (selected.has(d.k)) result.push(d.r);
+
+    const shown = Math.min(result.length, PREVIEW_LIMIT);
+    let html = '';
+    for (let i = 0; i < shown; i++) {
+      const r = result[i];
+      html += '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td><td>' + esc(r[2]) +
+              '</td><td>' + esc(r[3]) + '</td><td>' + esc(r[4]) + '</td><td>' + esc(r[5]) + '</td></tr>';
+    }
+    tbody.innerHTML = html;
+    $('count').textContent = result.length
+      ? '(' + result.length.toLocaleString() + ' rows' + (result.length > shown ? ', previewing first ' + shown : '') + ')'
+      : '';
+    copyBtn.disabled = !result.length;
+  }
+
+  /* ---------- copy: plain TSV + HTML with text-format cells ---------- */
+  const clean = v => String(v).replace(/[\t\r\n]+/g, ' ');
+  copyBtn.addEventListener('click', async () => {
+    const pre = $('apos').checked ? "'" : '';
+    const tsv = result.map(r => r.map(v => pre + clean(v)).join('\t')).join('\n');
+    // mso-number-format:'\@' tells Excel to treat each cell as Text (keeps dates/phone numbers as-is)
+    const html = '<table>' + result.map(r =>
+      '<tr>' + r.map(v => '<td style="mso-number-format:\'\\@\'">' + esc(pre + clean(v)) + '</td>').join('') + '</tr>'
+    ).join('') + '</table>';
+
+    const old = copyBtn.textContent;
+    try {
+      if (window.ClipboardItem && navigator.clipboard.write) {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/plain': new Blob([tsv], { type: 'text/plain' }),
+          'text/html': new Blob([html], { type: 'text/html' })
+        })]);
+      } else {
+        await navigator.clipboard.writeText(tsv);
+      }
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = tsv; document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); ta.remove();
+    }
+    copyBtn.textContent = 'Copied ✓';
+    setTimeout(() => copyBtn.textContent = old, 1500);
+  });
+})();
+</script>
+</body>
+</html>
