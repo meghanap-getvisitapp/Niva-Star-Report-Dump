@@ -89,17 +89,20 @@
         </div>
       </div>
       <button class="primary" id="copyBtn" disabled>Copy result</button>
-      <label class="opt" title="Use if dates/numbers still get converted when pasted into Google Sheets">
-        <input type="checkbox" id="apos"> Prefix ' to force text on paste
+      <button class="primary" id="dlBtn" disabled>Download .xlsx</button>
+      <label class="opt" title="Adds a leading ' to every value so Excel / Google Sheets keep dates and numbers exactly as in the file">
+        <input type="checkbox" id="apos" checked> Keep as text (adds ' prefix on copy)
       </label>
     </div>
     <div class="status" id="status" style="margin-top:10px"></div>
+    <div class="status" id="colcheck" style="margin-top:6px"></div>
+    <div class="status" id="fill" style="margin-top:6px"></div>
   </div>
 
   <div class="card">
     <h2>3. Result <span class="status" id="count"></span></h2>
     <div class="table-wrap"><table id="out"><tbody></tbody></table></div>
-    <div class="hint">Columns: A, B, R, AJ, AX, CI (no headers). Values are kept exactly as in the file (text). The preview shows the first 500 rows for speed; <b>Copy result</b> always copies all matching rows.</div>
+    <div class="hint">Columns: A, B, R, AJ, AX, CI (no headers). Values are kept exactly as in the file (text). The preview shows the first 500 rows for speed; <b>Copy result</b> and <b>Download .xlsx</b> always include all matching rows.</div>
   </div>
 </div>
 
@@ -113,9 +116,10 @@
 
   const $ = id => document.getElementById(id);
   const fileInput = $('file'), drop = $('drop'), ms = $('ms'), msBtn = $('msBtn'),
-        copyBtn = $('copyBtn'), tbody = $('out').querySelector('tbody');
+        copyBtn = $('copyBtn'), dlBtn = $('dlBtn'), tbody = $('out').querySelector('tbody');
   const checkboxes = [...document.querySelectorAll('#msList input')];
 
+  let meta = { headers: [], width: 0 };   // header names of the 6 output columns + file width
   let data = [];      // [{k: normalisedColA, r: [6 text values]}]
   let result = [];    // filtered rows (arrays of 6 strings)
 
@@ -154,7 +158,7 @@
       else {                                           // end of line / file
         if (ch === 13) i++;
         if (text.charCodeAt(i) === 10) i++;
-        if (first) first = false;                      // skip header row
+        if (first) { first = false; meta = { headers: row.slice(), width: col + 1 }; }   // header row
         else out.push({ k: norm(row[0]), r: row });
         row = new Array(IDX.length).fill('');
         col = 0;
@@ -170,6 +174,10 @@
     const ws = wb.Sheets[wb.SheetNames[0]];
     const range = XLSX.utils.decode_range(ws['!ref']);
     const out = [];
+    meta = {
+      headers: IDX.map(c => { const h = ws[XLSX.utils.encode_cell({ r: range.s.r, c })]; return c > range.e.c ? undefined : (h ? String(h.w != null ? h.w : h.v) : ''); }),
+      width: range.e.c - range.s.c + 1
+    };
     for (let R = range.s.r + 1; R <= range.e.r; R++) {   // +1 skips header
       const row = IDX.map(c => {
         const cell = ws[XLSX.utils.encode_cell({ r: R, c })];
@@ -181,13 +189,18 @@
     return out;
   }
 
+  function showMeta() {
+    const names = OUTPUT_COLS.map((l, k) => l + ': ' + (meta.headers[k] === undefined ? 'MISSING in this file' : (meta.headers[k] || '(blank header)')));
+    $('colcheck').textContent = 'This file has ' + meta.width + ' columns. Output columns → ' + names.join(' · ');
+  }
+
   /* ---------- file handling ---------- */
   async function handleFile(file) {
     if (!file) return;
     $('error').textContent = '';
     $('fileName').textContent = file.name + ' (' + (file.size / 1048576).toFixed(1) + ' MB)';
     $('status').textContent = 'Reading file…';
-    msBtn.disabled = true; copyBtn.disabled = true;
+    msBtn.disabled = true; copyBtn.disabled = true; dlBtn.disabled = true;
     await new Promise(r => setTimeout(r, 30));           // let the UI paint the message
     try {
       const t0 = performance.now();
@@ -196,6 +209,7 @@
       $('status').textContent = data.length.toLocaleString() + ' rows loaded in ' +
         ((performance.now() - t0) / 1000).toFixed(1) + 's';
       msBtn.disabled = false;
+      showMeta();
       render();
     } catch (err) {
       $('status').textContent = '';
@@ -232,36 +246,55 @@
     $('count').textContent = result.length
       ? '(' + result.length.toLocaleString() + ' rows' + (result.length > shown ? ', previewing first ' + shown : '') + ')'
       : '';
-    copyBtn.disabled = !result.length;
+    copyBtn.disabled = dlBtn.disabled = !result.length;
+    const ne = [0, 0, 0, 0, 0, 0];
+    for (const r of result) for (let k = 0; k < 6; k++) if (r[k] !== '' && r[k] != null) ne[k]++;
+    $('fill').textContent = result.length
+      ? 'Rows with a value, per column → ' + OUTPUT_COLS.map((l, k) => l + ': ' + ne[k].toLocaleString()).join(' · ')
+      : '';
   }
 
-  /* ---------- copy: plain TSV + HTML with text-format cells ---------- */
-  const clean = v => String(v).replace(/[\t\r\n]+/g, ' ');
-  copyBtn.addEventListener('click', async () => {
+  /* ---------- copy: ALL matching rows (never limited by the preview) ---------- */
+  // Tab-separated text. Any value containing a double quote is wrapped in quotes with inner quotes
+  // doubled, otherwise Excel treats it as the start of a quoted block and swallows the following
+  // columns/rows.
+  const cell = (v, pre) => {
+    v = pre + String(v).replace(/[\t\r\n]+/g, ' ');
+    return v.indexOf('"') === -1 ? v : '"' + v.replace(/"/g, '""') + '"';
+  };
+  function buildTSV() {
     const pre = $('apos').checked ? "'" : '';
-    const tsv = result.map(r => r.map(v => pre + clean(v)).join('\t')).join('\n');
-    // mso-number-format:'\@' tells Excel to treat each cell as Text (keeps dates/phone numbers as-is)
-    const html = '<table>' + result.map(r =>
-      '<tr>' + r.map(v => '<td style="mso-number-format:\'\\@\'">' + esc(pre + clean(v)) + '</td>').join('') + '</tr>'
-    ).join('') + '</table>';
+    const lines = new Array(result.length);
+    for (let i = 0; i < result.length; i++) {
+      const r = result[i];
+      lines[i] = cell(r[0], pre) + '\t' + cell(r[1], pre) + '\t' + cell(r[2], pre) + '\t' +
+                 cell(r[3], pre) + '\t' + cell(r[4], pre) + '\t' + cell(r[5], pre);
+    }
+    return lines.join('\n');
+  }
 
-    const old = copyBtn.textContent;
+  copyBtn.addEventListener('click', async () => {
+    const tsv = buildTSV();
+    const old = 'Copy result';
     try {
-      if (window.ClipboardItem && navigator.clipboard.write) {
-        await navigator.clipboard.write([new ClipboardItem({
-          'text/plain': new Blob([tsv], { type: 'text/plain' }),
-          'text/html': new Blob([html], { type: 'text/html' })
-        })]);
-      } else {
-        await navigator.clipboard.writeText(tsv);
-      }
+      await navigator.clipboard.writeText(tsv);
     } catch (e) {
       const ta = document.createElement('textarea');
       ta.value = tsv; document.body.appendChild(ta); ta.select();
       document.execCommand('copy'); ta.remove();
     }
     copyBtn.textContent = 'Copied ✓';
+    $('status').textContent = 'Copied all ' + result.length.toLocaleString() + ' rows × 6 columns';
     setTimeout(() => copyBtn.textContent = old, 1500);
+  });
+
+  /* ---------- download: every cell stored as text, no clipboard involved ---------- */
+  dlBtn.addEventListener('click', () => {
+    const ws = XLSX.utils.aoa_to_sheet(result.map(r => r.map(String)));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Result');
+    XLSX.writeFile(wb, 'filtered-result.xlsx');
+    $('status').textContent = 'Downloaded ' + result.length.toLocaleString() + ' rows × 6 columns';
   });
 })();
 </script>
