@@ -93,6 +93,10 @@
       <label class="opt" title="Adds a leading ' to every value so Excel / Google Sheets keep dates and numbers exactly as in the file">
         <input type="checkbox" id="apos" checked> Keep as text (adds ' prefix on copy)
       </label>
+      <label class="opt" title="The 6 output columns are placed in these columns of the sheet you paste into, with empty columns in between. Clear the box to copy 6 plain columns.">
+        Paste into columns:
+        <input type="text" id="layout" value="A,B,R,AI,AW,CH" style="width:170px;padding:7px 9px;border:1px solid var(--border);border-radius:6px;background:var(--card);color:var(--text);font:inherit">
+      </label>
     </div>
     <div class="status" id="status" style="margin-top:10px"></div>
     <div class="status" id="colcheck" style="margin-top:6px"></div>
@@ -259,22 +263,47 @@
   // doubled, otherwise Excel treats it as the start of a quoted block and swallows the following
   // columns/rows.
   const cell = (v, pre) => {
+    if (v === '' || v == null) return '';
     v = pre + String(v).replace(/[\t\r\n]+/g, ' ');
     return v.indexOf('"') === -1 ? v : '"' + v.replace(/"/g, '""') + '"';
   };
-  function buildTSV() {
+  // Reads the "Paste into columns" box: 6 distinct letters -> 0-based indexes; '' -> null (plain 6 columns); invalid -> false
+  function getLayout() {
+    const raw = $('layout').value.trim();
+    if (!raw) return null;
+    const parts = raw.split(/[,\s]+/).filter(Boolean);
+    const idx = parts.map(x => /^[A-Za-z]+$/.test(x) ? colIndex(x.toUpperCase()) : -1);
+    if (parts.length !== 6 || idx.some(i => i < 0) || new Set(idx).size !== 6) return false;
+    return idx;
+  }
+
+  function buildTSV(layout) {
     const pre = $('apos').checked ? "'" : '';
     const lines = new Array(result.length);
-    for (let i = 0; i < result.length; i++) {
-      const r = result[i];
-      lines[i] = cell(r[0], pre) + '\t' + cell(r[1], pre) + '\t' + cell(r[2], pre) + '\t' +
-                 cell(r[3], pre) + '\t' + cell(r[4], pre) + '\t' + cell(r[5], pre);
+    if (!layout) {
+      for (let i = 0; i < result.length; i++) {
+        const r = result[i];
+        lines[i] = cell(r[0], pre) + '\t' + cell(r[1], pre) + '\t' + cell(r[2], pre) + '\t' +
+                   cell(r[3], pre) + '\t' + cell(r[4], pre) + '\t' + cell(r[5], pre);
+      }
+    } else {
+      const width = Math.max(...layout) + 1;       // empty columns are the gaps between the targets
+      for (let i = 0; i < result.length; i++) {
+        const r = result[i], arr = new Array(width).fill('');
+        for (let k = 0; k < 6; k++) arr[layout[k]] = cell(r[k], pre);
+        lines[i] = arr.join('\t');
+      }
     }
     return lines.join('\n');
   }
 
   copyBtn.addEventListener('click', async () => {
-    const tsv = buildTSV();
+    const layout = getLayout();
+    if (layout === false) {
+      $('status').textContent = 'Check "Paste into columns": enter 6 different column letters, e.g. A,B,R,AI,AW,CH (or clear the box).';
+      return;
+    }
+    const tsv = buildTSV(layout);
     const old = 'Copy result';
     try {
       await navigator.clipboard.writeText(tsv);
@@ -284,7 +313,8 @@
       document.execCommand('copy'); ta.remove();
     }
     copyBtn.textContent = 'Copied ✓';
-    $('status').textContent = 'Copied all ' + result.length.toLocaleString() + ' rows × 6 columns';
+    $('status').textContent = 'Copied all ' + result.length.toLocaleString() + ' rows' +
+      (layout ? ' for columns ' + $('layout').value.toUpperCase().replace(/\s+/g, '') + ' (empty columns in between)' : ' × 6 columns');
     setTimeout(() => copyBtn.textContent = old, 1500);
   });
 
